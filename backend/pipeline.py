@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import shutil
@@ -5,6 +6,7 @@ import subprocess
 import time
 import wave
 from pathlib import Path
+import edge_tts
 import imageio_ffmpeg
 import numpy as np
 import yt_dlp
@@ -37,6 +39,7 @@ OUTPUT_DIR = Path(os.getenv("OUTPUT_DIR", "./outputs"))
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 TEMPLATE_HTML_PATH = Path(__file__).parent / "templates" / "viral_clip.html"
+INTRO_TEMPLATE_HTML_PATH = Path(__file__).parent / "templates" / "hook_intro.html"
 FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 
 gemini_client = genai.Client(
@@ -320,6 +323,96 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     return True
 
 
+def get_audio_duration(audio_path: Path) -> float:
+    cmd = [
+        FFMPEG_EXE,
+        "-i",
+        str(audio_path),
+    ]
+    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for line in res.stderr.splitlines():
+        if "Duration:" in line:
+            raw = line.split("Duration:")[1].split(",")[0].strip()
+            h, m, s = raw.split(":")
+            return round(int(h) * 3600 + int(m) * 60 + float(s), 2)
+    return 3.0
+
+
+def generate_ai_hook_intro(
+    hook_line: str,
+    creator_credit: str,
+    output_intro_path: Path,
+    voice: str = "en-US-AndrewMultilingualNeural",
+) -> Path | None:
+    if not INTRO_TEMPLATE_HTML_PATH.exists():
+        return None
+
+    work_dir = output_intro_path.parent / f"hf_intro_{output_intro_path.stem}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    tts_mp3 = work_dir / "voice.mp3"
+    silent_video = work_dir / "visual.mp4"
+
+    try:
+        spoken_text = hook_line.strip()
+        if len(spoken_text.split()) > 14:
+            spoken_text = " ".join(spoken_text.split()[:14]) + "..."
+
+        async def _synth():
+            communicate = edge_tts.Communicate(spoken_text, voice, rate="+8%")
+            await communicate.save(str(tts_mp3))
+
+        asyncio.run(_synth())
+        dur = max(2.2, min(4.2, get_audio_duration(tts_mp3) + 0.25))
+
+        payload = {
+            "hook_line": spoken_text,
+            "duration": dur,
+            "credit": creator_credit,
+        }
+        html = INTRO_TEMPLATE_HTML_PATH.read_text(encoding="utf-8").replace(
+            "__INTRO_DATA_JSON__", json.dumps(payload, ensure_ascii=False)
+        )
+        (work_dir / "index.html").write_text(html, encoding="utf-8")
+
+        hf_cmd = (
+            f'npx --yes hyperframes render '
+            f'--input "{work_dir}" '
+            f'--output "{silent_video}" '
+            f'--fps 30'
+        )
+        res = subprocess.run(hf_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if res.returncode != 0 or not silent_video.exists():
+            return None
+
+        mux_cmd = [
+            FFMPEG_EXE,
+            "-y",
+            "-i",
+            str(silent_video),
+            "-i",
+            str(tts_mp3),
+            "-t",
+            str(dur),
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-shortest",
+            str(output_intro_path),
+        ]
+        subprocess.run(mux_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return output_intro_path if output_intro_path.exists() else None
+
+    except Exception as err:
+        log(f"      Auto-intro generation skipped ({err})")
+        return None
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
 def prepend_intro_clip(intro_path: Path, main_clip_path: Path, final_output_path: Path):
     filter_complex = (
         "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
@@ -594,7 +687,7 @@ def run_clipping_pipeline(
     job_dir = OUTPUT_DIR / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
 
-    intro_path = (OUTPUT_DIR / "intros" / intro_filename) if intro_filename else None
+    uploaded_intro_path = (OUTPUT_DIR / "intros" / intro_filename) if intro_filename else None
 
     try:
         update_job(job_id, status="downloading", progress=15)
@@ -614,6 +707,19 @@ def run_clipping_pipeline(
             clip_filename = f"clip_{idx}.mp4"
             clip_path = job_dir / clip_filename
 
+            # Use uploaded reaction intro if provided; otherwise auto-generate a 3s AI hook intro
+            active_intro_path = uploaded_intro_path
+            auto_intro_file = None
+            if not (active_intro_path and active_intro_path.exists()):
+                auto_intro_file = job_dir / f"auto_intro_{idx}.mp4"
+                generated = generate_ai_hook_intro(
+                    hook_line=clip.hook_reason or clip.title,
+                    creator_credit=final_credit,
+                    output_intro_path=auto_intro_file,
+                )
+                if generated:
+                    active_intro_path = generated
+
             rendered_with_hf = False
             if effect_preset in ("hyperframes", "zoom_pop", "blur_bg"):
                 try:
@@ -625,7 +731,7 @@ def run_clipping_pipeline(
                         title=clip.title,
                         words=words if enable_subtitles else [],
                         creator_credit=final_credit,
-                        intro_clip_path=intro_path,
+                        intro_clip_path=active_intro_path,
                     )
                     rendered_with_hf = True
                 except Exception as hf_err:
@@ -653,8 +759,11 @@ def run_clipping_pipeline(
                     clip.end_time,
                     ass_path=ass_path,
                     effect_preset=effect_preset if effect_preset != "hyperframes" else "blur_bg",
-                    intro_clip_path=intro_path,
+                    intro_clip_path=active_intro_path,
                 )
+
+            if auto_intro_file and auto_intro_file.exists():
+                auto_intro_file.unlink(missing_ok=True)
 
             public_url = f"/outputs/{job_id}/{clip_filename}"
             insert_clip(

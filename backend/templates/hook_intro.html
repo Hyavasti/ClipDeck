@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1080, height=1920, initial-scale=1.0" />
+  <title>ClipDeck Hook Intro</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@800;900&family=Inter:wght@600;700&display=swap');
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 35%, #1e1b4b 0%, #09090b 75%);
+      font-family: 'Montserrat', sans-serif;
+      color: #ffffff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 80px;
+      text-align: center;
+      position: relative;
+    }
+
+    .grid-bg {
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+      background-size: 64px 64px;
+      z-index: 1;
+    }
+
+    .card {
+      position: relative;
+      z-index: 5;
+      background: rgba(15, 23, 42, 0.78);
+      border: 2px solid rgba(255, 255, 255, 0.16);
+      border-radius: 44px;
+      padding: 64px 52px;
+      box-shadow: 0 32px 80px rgba(0, 0, 0, 0.85), 0 0 60px rgba(99, 102, 241, 0.25);
+      width: 100%;
+    }
+
+    .pill {
+      display: inline-block;
+      background: linear-gradient(135deg, #ef4444, #f97316);
+      font-size: 26px;
+      font-weight: 900;
+      letter-spacing: 2.5px;
+      text-transform: uppercase;
+      padding: 12px 30px;
+      border-radius: 999px;
+      margin-bottom: 36px;
+    }
+
+    .hook-text {
+      font-size: 62px;
+      font-weight: 900;
+      line-height: 1.18;
+      text-transform: uppercase;
+      color: #ffffff;
+      text-shadow: 0 6px 24px rgba(0, 0, 0, 0.7);
+      margin-bottom: 48px;
+    }
+
+    .bars {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      height: 90px;
+    }
+
+    .bar {
+      width: 14px;
+      height: 24px;
+      border-radius: 999px;
+      background: linear-gradient(180deg, #38bdf8, #818cf8);
+    }
+
+    .credit-line {
+      margin-top: 36px;
+      font-family: 'Inter', sans-serif;
+      font-size: 26px;
+      font-weight: 600;
+      color: rgba(255, 255, 255, 0.65);
+    }
+  </style>
+</head>
+<body>
+  <div class="grid-bg"></div>
+  <div class="card" id="intro-card">
+    <div class="pill">⚡ WATCH THIS</div>
+    <div class="hook-text" id="hook-text"></div>
+    <div class="bars" id="bars"></div>
+    <div class="credit-line" id="credit-line"></div>
+  </div>
+
+  <script id="intro-data" type="application/json">__INTRO_DATA_JSON__</script>
+  <script>
+    const data = JSON.parse(document.getElementById('intro-data').textContent);
+    const duration = data.duration;
+
+    document.body.setAttribute('data-duration', String(duration));
+    document.body.setAttribute('data-width', '1080');
+    document.body.setAttribute('data-height', '1920');
+    document.body.setAttribute('data-fps', '30');
+
+    document.getElementById('hook-text').textContent = data.hook_line;
+    const creditEl = document.getElementById('credit-line');
+    if (data.credit) {
+      creditEl.textContent = `Reacting to ${data.credit}`;
+    } else {
+      creditEl.style.display = 'none';
+    }
+
+    const barsContainer = document.getElementById('bars');
+    const barCount = 16;
+    const barEls = [];
+    for (let i = 0; i < barCount; i++) {
+      const b = document.createElement('div');
+      b.className = 'bar';
+      barsContainer.appendChild(b);
+      barEls.push(b);
+    }
+
+    const card = document.getElementById('intro-card');
+
+    function renderAtTime(t) {
+      const enter = Math.min(1, t / 0.35);
+      const scale = 0.92 + 0.08 * enter + 0.02 * Math.sin((t / duration) * Math.PI);
+      card.style.opacity = String(enter);
+      card.style.transform = `scale(${scale.toFixed(4)})`;
+
+      barEls.forEach((b, idx) => {
+        const wave = Math.abs(Math.sin(t * 14 + idx * 0.65));
+        const h = 20 + wave * 68;
+        b.style.height = `${h.toFixed(1)}px`;
+      });
+    }
+
+    window.__HYPERFRAMES_SEEK__ = async (timeSec) => {
+      renderAtTime(timeSec);
+    };
+
+    renderAtTime(0);
+  </script>
+</body>
+</html>
