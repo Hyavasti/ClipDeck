@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1080, height=1920, initial-scale=1.0" />
+  <title>ClipDeck Viral Render</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@700;800;900&family=Inter:wght@600;700&display=swap');
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: #09090b;
+      font-family: 'Montserrat', sans-serif;
+      color: #ffffff;
+      position: relative;
+    }
+
+    /* 1. Ambient Blurred Full-Bleed Backdrop (Eliminates black bars completely) */
+    #bg-video {
+      position: absolute;
+      inset: -60px;
+      width: 1200px;
+      height: 2040px;
+      object-fit: cover;
+      filter: blur(42px) brightness(0.45) saturate(1.4);
+      transform: scale(1.08);
+      z-index: 1;
+    }
+
+    /* Subtle dark vignette + grid texture to alter pixel hash */
+    .texture-overlay {
+      position: absolute;
+      inset: 0;
+      background: 
+        radial-gradient(circle at 50% 45%, rgba(0,0,0,0.1) 0%, rgba(0,0,0,0.75) 100%),
+        repeating-linear-gradient(0deg, rgba(255,255,255,0.015) 0px, rgba(255,255,255,0.015) 1px, transparent 1px, transparent 4px);
+      z-index: 2;
+    }
+
+    /* 2. Top Hook Headline Card */
+    .hook-container {
+      position: absolute;
+      top: 130px;
+      left: 64px;
+      right: 64px;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.3s ease;
+    }
+
+    .badge {
+      background: linear-gradient(135deg, #f59e0b, #ef4444);
+      color: #fff;
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      padding: 10px 26px;
+      border-radius: 999px;
+      margin-bottom: 20px;
+      box-shadow: 0 8px 24px rgba(239, 68, 68, 0.4);
+    }
+
+    .hook-title {
+      font-size: 52px;
+      font-weight: 900;
+      line-height: 1.15;
+      text-transform: uppercase;
+      color: #ffffff;
+      text-shadow: 0 6px 24px rgba(0, 0, 0, 0.85);
+      background: rgba(15, 15, 20, 0.65);
+      backdrop-filter: blur(12px);
+      border: 2px solid rgba(255, 255, 255, 0.14);
+      padding: 24px 32px;
+      border-radius: 28px;
+    }
+
+    /* 3. Framed Main Video Card with Dynamic Camera Motion */
+    .video-frame {
+      position: absolute;
+      top: 470px;
+      left: 54px;
+      width: 972px;
+      height: 620px;
+      border-radius: 36px;
+      overflow: hidden;
+      z-index: 5;
+      border: 3px solid rgba(255, 255, 255, 0.22);
+      box-shadow: 0 30px 70px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255,255,255,0.08);
+      background: #000;
+    }
+
+    #main-video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform-origin: center center;
+      will-change: transform;
+    }
+
+    /* Progress Bar inside Video Frame */
+    .progress-track {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 10px;
+      background: rgba(255, 255, 255, 0.2);
+      z-index: 8;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #38bdf8, #818cf8, #f43f5e);
+    }
+
+    /* 4. Kinetic Word-by-Word Captions */
+    .captions-box {
+      position: absolute;
+      top: 1160px;
+      left: 60px;
+      right: 60px;
+      min-height: 240px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-content: center;
+      gap: 14px 18px;
+      z-index: 12;
+      text-align: center;
+    }
+
+    .word {
+      font-size: 66px;
+      font-weight: 900;
+      text-transform: uppercase;
+      color: #ffffff;
+      -webkit-text-stroke: 3px #000000;
+      paint-order: stroke fill;
+      text-shadow: 0 8px 18px rgba(0, 0, 0, 0.9);
+      transition: transform 0.08s ease, color 0.08s ease;
+      display: inline-block;
+    }
+
+    .word.active {
+      color: #facc15;
+      transform: scale(1.14) rotate(-1.5deg);
+    }
+
+    .word.spoken {
+      color: #e2e8f0;
+    }
+
+    /* 5. Bottom Context / Credit Pill */
+    .footer-pill {
+      position: absolute;
+      bottom: 150px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 12;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      padding: 14px 30px;
+      border-radius: 999px;
+      font-family: 'Inter', sans-serif;
+      font-size: 26px;
+      font-weight: 700;
+      color: rgba(255, 255, 255, 0.85);
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <video id="bg-video" src="./clip_source.mp4" muted playsinline preload="auto"></video>
+  <div class="texture-overlay"></div>
+
+  <div class="hook-container" id="hook-box">
+    <div class="badge" id="hook-badge">🔥 VIRAL MOMENT</div>
+    <div class="hook-title" id="hook-title">Loading title...</div>
+  </div>
+
+  <div class="video-frame">
+    <video id="main-video" src="./clip_source.mp4" playsinline preload="auto"></video>
+    <div class="progress-track">
+      <div class="progress-fill" id="progress-fill"></div>
+    </div>
+  </div>
+
+  <div class="captions-box" id="captions-box"></div>
+
+  <div class="footer-pill" id="footer-pill"></div>
+
+  <!-- HyperFrames Composition Config & Deterministic Timeline Driver -->
+  <script id="clip-data" type="application/json">__CLIP_DATA_JSON__</script>
+  <script>
+    const data = JSON.parse(document.getElementById('clip-data').textContent);
+    const duration = data.duration;
+
+    // Set HyperFrames composition metadata
+    document.body.setAttribute('data-duration', String(duration));
+    document.body.setAttribute('data-width', '1080');
+    document.body.setAttribute('data-height', '1920');
+    document.body.setAttribute('data-fps', '30');
+
+    // Populate UI text
+    document.getElementById('hook-title').textContent = data.title;
+    const footerPill = document.getElementById('footer-pill');
+    if (data.credit) {
+      footerPill.textContent = `Commentary & Edit • Source: ${data.credit}`;
+    } else {
+      footerPill.style.display = 'none';
+    }
+
+    const bgVideo = document.getElementById('bg-video');
+    const mainVideo = document.getElementById('main-video');
+    const progressFill = document.getElementById('progress-fill');
+    const captionsBox = document.getElementById('captions-box');
+    const hookBox = document.getElementById('hook-box');
+
+    // Group words into chunks of 4 for punchy readability
+    const chunks = [];
+    for (let i = 0; i < data.words.length; i += 4) {
+      chunks.push(data.words.slice(i, i + 4));
+    }
+
+    function renderAtTime(t) {
+      // 1. Progress bar
+      const pct = Math.min(100, Math.max(0, (t / duration) * 100));
+      progressFill.style.width = `${pct}%`;
+
+      // 2. Subtle hook entrance animation in first 0.5s
+      if (t < 0.5) {
+        const p = t / 0.5;
+        hookBox.style.opacity = String(p);
+        hookBox.style.transform = `translateY(${(1 - p) * -24}px)`;
+      } else {
+        hookBox.style.opacity = '1';
+        hookBox.style.transform = 'translateY(0px)';
+      }
+
+      // 3. Dynamic zoom/pan wave every 6 seconds to break continuous visual fingerprinting
+      const wave = Math.sin((t / 6) * Math.PI * 2);
+      const scale = 1.04 + 0.05 * Math.abs(wave);
+      const panX = wave * 12;
+      mainVideo.style.transform = `scale(${scale.toFixed(4)}) translateX(${panX.toFixed(1)}px)`;
+
+      // 4. Render active 4-word caption group
+      const activeChunk = chunks.find(
+        c => t >= c[0].start - 0.05 && t <= c[c.length - 1].end + 0.25
+      );
+
+      if (!activeChunk) {
+        captionsBox.innerHTML = '';
+        return;
+      }
+
+      captionsBox.innerHTML = activeChunk
+        .map(w => {
+          let cls = 'word';
+          if (t >= w.start && t <= w.end + 0.08) cls += ' active';
+          else if (t > w.end) cls += ' spoken';
+          return `<span class="${cls}">${w.word}</span>`;
+        })
+        .join('');
+    }
+
+    // Hook into HyperFrames' deterministic frame seeker
+    window.__HYPERFRAMES_SEEK__ = async (timeSec) => {
+      mainVideo.currentTime = timeSec;
+      bgVideo.currentTime = timeSec;
+      renderAtTime(timeSec);
+    };
+
+    renderAtTime(0);
+  </script>
+</body>
+</html>

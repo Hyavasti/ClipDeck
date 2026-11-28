@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -35,7 +36,9 @@ except Exception:
 OUTPUT_DIR = Path(os.getenv("OUTPUT_DIR", "./outputs"))
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
+TEMPLATE_HTML_PATH = Path(__file__).parent / "templates" / "viral_clip.html"
 FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
+
 gemini_client = genai.Client(
     api_key=os.getenv("GEMINI_API_KEY"),
     http_options=types.HttpOptions(timeout=45000),
@@ -142,7 +145,6 @@ def transcribe_video(job_id: str, video_path: Path, job_dir: Path) -> tuple[str,
 
 
 def detect_viral_moments(transcript: str) -> list[ViralClipCandidate]:
-    # Split long transcripts into ~14,000-char chunks (~8-10 mins each) so the entire video is analyzed
     chunk_size = 14000
     overlap = 1000
     chunks = []
@@ -168,11 +170,11 @@ def detect_viral_moments(transcript: str) -> list[ViralClipCandidate]:
         Analyze this section (Part {chunk_num}/{len(chunks)}) of a timestamped video transcript and extract ALL genuinely viral, high-retention segments.
         
         Rules:
-        - Do NOT limit yourself to 3 clips—extract EVERY strong, standalone viral moment you find in this section (only include moments with a viral_score of 75 or higher).
-        - Each clip MUST be between 20 and 60 seconds long.
-        - Start right at a strong hook, surprising statement, or high-energy moment.
-        - End cleanly at the conclusion of a thought or punchline.
-        - Use exact timestamps from the transcript.
+- Do NOT limit yourself to 3 clips—extract EVERY strong, standalone viral moment you find in this section (only include moments with a viral_score of 75 or higher).
+- Each clip MUST be between 20 and 60 seconds long.
+- Start right at a strong hook, surprising statement, or high-energy moment.
+- End cleanly at the conclusion of a thought or punchline.
+- Use exact timestamps from the transcript.
 
         Transcript (Part {chunk_num}/{len(chunks)}):
         {chunk_text}
@@ -211,7 +213,6 @@ def detect_viral_moments(transcript: str) -> list[ViralClipCandidate]:
 
         all_candidates.extend(chunk_clips)
 
-    # Deduplicate overlapping clips from chunk boundaries (keep highest viral_score)
     all_candidates.sort(key=lambda c: c.viral_score, reverse=True)
     unique_clips: list[ViralClipCandidate] = []
     for cand in all_candidates:
@@ -223,10 +224,10 @@ def detect_viral_moments(transcript: str) -> list[ViralClipCandidate]:
         if not is_duplicate:
             unique_clips.append(cand)
 
-    # Sort chronologically by video timeline for clean rendering
     unique_clips.sort(key=lambda c: c.start_time)
     log(f"      Total unique viral clips across full video: {len(unique_clips)}")
     return unique_clips
+
 
 def format_ass_time(seconds: float) -> str:
     seconds = max(0.0, seconds)
@@ -356,7 +357,7 @@ def prepend_intro_clip(intro_path: Path, main_clip_path: Path, final_output_path
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def render_vertical_clip(
+def render_vertical_clip_ffmpeg(
     source_path: Path,
     output_path: Path,
     start: float,
@@ -372,7 +373,6 @@ def render_vertical_clip(
         else output_path
     )
 
-    # Use forward-slashed relative path so Windows drive colons (S:) never break FFmpeg's filter parser
     sub_filter = ""
     if ass_path and ass_path.exists():
         rel_ass = os.path.relpath(ass_path, Path.cwd()).replace("\\", "/")
@@ -481,12 +481,113 @@ def render_vertical_clip(
             shutil.move(str(temp_body_path), str(output_path))
 
 
+def render_vertical_clip_hyperframes(
+    source_path: Path,
+    output_path: Path,
+    start: float,
+    end: float,
+    title: str,
+    words: list[dict],
+    creator_credit: str = "",
+    intro_clip_path: Path | None = None,
+):
+    if not TEMPLATE_HTML_PATH.exists():
+        raise FileNotFoundError(f"HyperFrames template missing at {TEMPLATE_HTML_PATH}")
+
+    duration = round(max(5.0, end - start), 2)
+    render_workspace = output_path.parent / f"hf_{output_path.stem}"
+    render_workspace.mkdir(parents=True, exist_ok=True)
+
+    raw_slice_path = render_workspace / "clip_source.mp4"
+    hf_output_path = render_workspace / "rendered.mp4"
+
+    try:
+        # 1. Extract clean 0-based segment with audio for HyperFrames
+        slice_cmd = [
+            FFMPEG_EXE,
+            "-y",
+            "-ss",
+            str(start),
+            "-i",
+            str(source_path),
+            "-t",
+            str(duration),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "18",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            str(raw_slice_path),
+        ]
+        subprocess.run(slice_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        # 2. Normalize word timestamps relative to clip start
+        clip_words = [
+            {
+                "start": round(max(0.0, w["start"] - start), 3),
+                "end": round(max(0.05, w["end"] - start), 3),
+                "word": w["word"],
+            }
+            for w in words
+            if w["end"] > start and w["start"] < end and w["word"]
+        ]
+
+        payload = {
+            "title": title,
+            "duration": duration,
+            "credit": creator_credit,
+            "words": clip_words,
+        }
+
+        # 3. Populate HTML template
+        html_template = TEMPLATE_HTML_PATH.read_text(encoding="utf-8")
+        populated_html = html_template.replace(
+            "__CLIP_DATA_JSON__", json.dumps(payload, ensure_ascii=False)
+        )
+        (render_workspace / "index.html").write_text(populated_html, encoding="utf-8")
+
+        # 4. Run HyperFrames CLI headless render
+        hf_cmd = (
+            f'npx --yes hyperframes render '
+            f'--input "{render_workspace}" '
+            f'--output "{hf_output_path}" '
+            f'--fps 30'
+        )
+        res = subprocess.run(
+            hf_cmd,
+            shell=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if res.returncode != 0 or not hf_output_path.exists():
+            raise RuntimeError(f"HyperFrames CLI error: {res.stderr[-400:]}")
+
+        # 5. Stitch optional AI intro or finalize output
+        if intro_clip_path and intro_clip_path.exists():
+            try:
+                prepend_intro_clip(intro_clip_path, hf_output_path, output_path)
+            except Exception as concat_err:
+                log(f"      Intro stitch skipped ({concat_err}), keeping main clip...")
+                shutil.move(str(hf_output_path), str(output_path))
+        else:
+            shutil.move(str(hf_output_path), str(output_path))
+
+    finally:
+        shutil.rmtree(render_workspace, ignore_errors=True)
+
+
 def run_clipping_pipeline(
     job_id: str,
     youtube_url: str,
     enable_subtitles: bool = True,
     subtitle_style: str = "hormozi",
-    effect_preset: str = "zoom_pop",
+    effect_preset: str = "hyperframes",
     creator_credit: str = "",
     intro_filename: str = "",
 ):
@@ -513,29 +614,47 @@ def run_clipping_pipeline(
             clip_filename = f"clip_{idx}.mp4"
             clip_path = job_dir / clip_filename
 
-            ass_path = None
-            if enable_subtitles or final_credit:
-                candidate_ass = job_dir / f"clip_{idx}.ass"
-                sub_words = words if enable_subtitles else []
-                if generate_ass_subtitles(
-                    sub_words,
+            rendered_with_hf = False
+            if effect_preset in ("hyperframes", "zoom_pop", "blur_bg"):
+                try:
+                    render_vertical_clip_hyperframes(
+                        source_path=source_path,
+                        output_path=clip_path,
+                        start=clip.start_time,
+                        end=clip.end_time,
+                        title=clip.title,
+                        words=words if enable_subtitles else [],
+                        creator_credit=final_credit,
+                        intro_clip_path=intro_path,
+                    )
+                    rendered_with_hf = True
+                except Exception as hf_err:
+                    log(f"      HyperFrames fallback to FFmpeg ({hf_err})...")
+
+            if not rendered_with_hf:
+                ass_path = None
+                if enable_subtitles or final_credit:
+                    candidate_ass = job_dir / f"clip_{idx}.ass"
+                    sub_words = words if enable_subtitles else []
+                    if generate_ass_subtitles(
+                        sub_words,
+                        clip.start_time,
+                        clip.end_time,
+                        candidate_ass,
+                        subtitle_style,
+                        creator_credit=final_credit,
+                    ):
+                        ass_path = candidate_ass
+
+                render_vertical_clip_ffmpeg(
+                    source_path,
+                    clip_path,
                     clip.start_time,
                     clip.end_time,
-                    candidate_ass,
-                    subtitle_style,
-                    creator_credit=final_credit,
-                ):
-                    ass_path = candidate_ass
-
-            render_vertical_clip(
-                source_path,
-                clip_path,
-                clip.start_time,
-                clip.end_time,
-                ass_path=ass_path,
-                effect_preset=effect_preset,
-                intro_clip_path=intro_path,
-            )
+                    ass_path=ass_path,
+                    effect_preset=effect_preset if effect_preset != "hyperframes" else "blur_bg",
+                    intro_clip_path=intro_path,
+                )
 
             public_url = f"/outputs/{job_id}/{clip_filename}"
             insert_clip(
