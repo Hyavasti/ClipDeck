@@ -13,7 +13,14 @@
       padding: 0;
     }
 
-    body {
+    html, body {
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: #09090b;
+    }
+
+    #root {
       width: 1080px;
       height: 1920px;
       overflow: hidden;
@@ -23,7 +30,6 @@
       position: relative;
     }
 
-    /* 1. Ambient Blurred Full-Bleed Backdrop (Eliminates black bars completely) */
     #bg-video {
       position: absolute;
       inset: -60px;
@@ -35,7 +41,6 @@
       z-index: 1;
     }
 
-    /* Subtle dark vignette + grid texture to alter pixel hash */
     .texture-overlay {
       position: absolute;
       inset: 0;
@@ -45,7 +50,6 @@
       z-index: 2;
     }
 
-    /* 2. Top Hook Headline Card */
     .hook-container {
       position: absolute;
       top: 130px;
@@ -56,7 +60,6 @@
       flex-direction: column;
       align-items: center;
       text-align: center;
-      transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.3s ease;
     }
 
     .badge {
@@ -80,13 +83,11 @@
       color: #ffffff;
       text-shadow: 0 6px 24px rgba(0, 0, 0, 0.85);
       background: rgba(15, 15, 20, 0.65);
-      backdrop-filter: blur(12px);
       border: 2px solid rgba(255, 255, 255, 0.14);
       padding: 24px 32px;
       border-radius: 28px;
     }
 
-    /* 3. Framed Main Video Card with Dynamic Camera Motion */
     .video-frame {
       position: absolute;
       top: 470px;
@@ -109,7 +110,6 @@
       will-change: transform;
     }
 
-    /* Progress Bar inside Video Frame */
     .progress-track {
       position: absolute;
       bottom: 0;
@@ -126,7 +126,6 @@
       background: linear-gradient(90deg, #38bdf8, #818cf8, #f43f5e);
     }
 
-    /* 4. Kinetic Word-by-Word Captions */
     .captions-box {
       position: absolute;
       top: 1160px;
@@ -150,7 +149,6 @@
       -webkit-text-stroke: 3px #000000;
       paint-order: stroke fill;
       text-shadow: 0 8px 18px rgba(0, 0, 0, 0.9);
-      transition: transform 0.08s ease, color 0.08s ease;
       display: inline-block;
     }
 
@@ -163,7 +161,6 @@
       color: #e2e8f0;
     }
 
-    /* 5. Bottom Context / Credit Pill */
     .footer-pill {
       position: absolute;
       bottom: 150px;
@@ -183,38 +180,32 @@
   </style>
 </head>
 <body>
-  <video id="bg-video" src="./clip_source.mp4" muted playsinline preload="auto"></video>
-  <div class="texture-overlay"></div>
+  <div id="root" data-composition-id="main" data-duration="__DURATION__" data-width="1080" data-height="1920" data-fps="30">
+    <video id="bg-video" src="./clip_source.mp4" muted playsinline preload="auto"></video>
+    <div class="texture-overlay"></div>
 
-  <div class="hook-container" id="hook-box">
-    <div class="badge" id="hook-badge">🔥 VIRAL MOMENT</div>
-    <div class="hook-title" id="hook-title">Loading title...</div>
-  </div>
-
-  <div class="video-frame">
-    <video id="main-video" src="./clip_source.mp4" playsinline preload="auto"></video>
-    <div class="progress-track">
-      <div class="progress-fill" id="progress-fill"></div>
+    <div class="hook-container" id="hook-box">
+      <div class="badge" id="hook-badge">🔥 VIRAL MOMENT</div>
+      <div class="hook-title" id="hook-title">Loading title...</div>
     </div>
+
+    <div class="video-frame">
+      <video id="main-video" src="./clip_source.mp4" playsinline preload="auto"></video>
+      <div class="progress-track">
+        <div class="progress-fill" id="progress-fill"></div>
+      </div>
+    </div>
+
+    <div class="captions-box" id="captions-box"></div>
+
+    <div class="footer-pill" id="footer-pill"></div>
   </div>
 
-  <div class="captions-box" id="captions-box"></div>
-
-  <div class="footer-pill" id="footer-pill"></div>
-
-  <!-- HyperFrames Composition Config & Deterministic Timeline Driver -->
   <script id="clip-data" type="application/json">__CLIP_DATA_JSON__</script>
   <script>
     const data = JSON.parse(document.getElementById('clip-data').textContent);
     const duration = data.duration;
 
-    // Set HyperFrames composition metadata
-    document.body.setAttribute('data-duration', String(duration));
-    document.body.setAttribute('data-width', '1080');
-    document.body.setAttribute('data-height', '1920');
-    document.body.setAttribute('data-fps', '30');
-
-    // Populate UI text
     document.getElementById('hook-title').textContent = data.title;
     const footerPill = document.getElementById('footer-pill');
     if (data.credit) {
@@ -229,18 +220,15 @@
     const captionsBox = document.getElementById('captions-box');
     const hookBox = document.getElementById('hook-box');
 
-    // Group words into chunks of 4 for punchy readability
     const chunks = [];
     for (let i = 0; i < data.words.length; i += 4) {
       chunks.push(data.words.slice(i, i + 4));
     }
 
     function renderAtTime(t) {
-      // 1. Progress bar
       const pct = Math.min(100, Math.max(0, (t / duration) * 100));
       progressFill.style.width = `${pct}%`;
 
-      // 2. Subtle hook entrance animation in first 0.5s
       if (t < 0.5) {
         const p = t / 0.5;
         hookBox.style.opacity = String(p);
@@ -250,13 +238,11 @@
         hookBox.style.transform = 'translateY(0px)';
       }
 
-      // 3. Dynamic zoom/pan wave every 6 seconds to break continuous visual fingerprinting
       const wave = Math.sin((t / 6) * Math.PI * 2);
       const scale = 1.04 + 0.05 * Math.abs(wave);
       const panX = wave * 12;
       mainVideo.style.transform = `scale(${scale.toFixed(4)}) translateX(${panX.toFixed(1)}px)`;
 
-      // 4. Render active 4-word caption group
       const activeChunk = chunks.find(
         c => t >= c[0].start - 0.05 && t <= c[c.length - 1].end + 0.25
       );
@@ -276,7 +262,6 @@
         .join('');
     }
 
-    // Hook into HyperFrames' deterministic frame seeker
     window.__HYPERFRAMES_SEEK__ = async (timeSec) => {
       mainVideo.currentTime = timeSec;
       bgVideo.currentTime = timeSec;

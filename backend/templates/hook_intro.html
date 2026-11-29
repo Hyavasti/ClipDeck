@@ -9,7 +9,14 @@
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
-    body {
+    html, body {
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: #09090b;
+    }
+
+    #root {
       width: 1080px;
       height: 1920px;
       overflow: hidden;
@@ -93,23 +100,20 @@
   </style>
 </head>
 <body>
-  <div class="grid-bg"></div>
-  <div class="card" id="intro-card">
-    <div class="pill">⚡ WATCH THIS</div>
-    <div class="hook-text" id="hook-text"></div>
-    <div class="bars" id="bars"></div>
-    <div class="credit-line" id="credit-line"></div>
+  <div id="root" data-composition-id="main" data-duration="__DURATION__" data-width="1080" data-height="1920" data-fps="30">
+    <div class="grid-bg"></div>
+    <div class="card" id="intro-card">
+      <div class="pill">⚡ WATCH THIS</div>
+      <div class="hook-text" id="hook-text"></div>
+      <div class="bars" id="bars"></div>
+      <div class="credit-line" id="credit-line"></div>
+    </div>
   </div>
 
   <script id="intro-data" type="application/json">__INTRO_DATA_JSON__</script>
   <script>
     const data = JSON.parse(document.getElementById('intro-data').textContent);
     const duration = data.duration;
-
-    document.body.setAttribute('data-duration', String(duration));
-    document.body.setAttribute('data-width', '1080');
-    document.body.setAttribute('data-height', '1920');
-    document.body.setAttribute('data-fps', '30');
 
     document.getElementById('hook-text').textContent = data.hook_line;
     const creditEl = document.getElementById('credit-line');

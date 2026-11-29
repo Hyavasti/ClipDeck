@@ -109,32 +109,56 @@ def transcribe_video(job_id: str, video_path: Path, job_dir: Path) -> tuple[str,
     log("[2/4] Extracting 16kHz audio and loading Whisper model (with word timestamps)...")
     wav_path = job_dir / "audio.wav"
     audio_array = load_audio_array(video_path, wav_path)
-    total_duration = max(1.0, len(audio_array) / 16000.0)
+    sample_rate = 16000
+    total_duration = max(1.0, len(audio_array) / sample_rate)
+
+    # Process in 15-minute windows so multi-hour streams never exceed VRAM/RAM
+    window_sec = 900
+    window_samples = window_sec * sample_rate
 
     def run_whisper(device: str, compute_type: str) -> tuple[str, list[dict]]:
-        log(f"      Running Whisper on {device.upper()} ({compute_type})...")
+        log(f"      Running Whisper on {device.upper()} ({compute_type}) in 15-min chunks...")
         model = WhisperModel("base", device=device, compute_type=compute_type)
-        segments, _ = model.transcribe(audio_array, vad_filter=True, word_timestamps=True)
 
         lines = []
         words = []
         last_pct = 45
-        for idx, seg in enumerate(segments, start=1):
-            lines.append(f"[{seg.start:.2f} - {seg.end:.2f}] {seg.text.strip()}")
-            if seg.words:
-                for w in seg.words:
-                    words.append({
-                        "start": float(w.start),
-                        "end": float(w.end),
-                        "word": w.word.strip(),
-                    })
-            if idx % 15 == 0:
-                ratio = min(1.0, seg.end / total_duration)
-                pct = 45 + int(ratio * 24)
-                if pct > last_pct:
-                    last_pct = pct
-                    update_job(job_id, progress=pct)
-                    log(f"      Transcribed {seg.end:.0f}s / {total_duration:.0f}s ({pct}%)")
+
+        for offset_samples in range(0, len(audio_array), window_samples):
+            time_offset = offset_samples / sample_rate
+            chunk_audio = audio_array[offset_samples : offset_samples + window_samples]
+            if len(chunk_audio) == 0:
+                continue
+
+            segments, _ = model.transcribe(
+                chunk_audio,
+                vad_filter=True,
+                word_timestamps=True,
+                chunk_length=30,
+            )
+
+            for seg in segments:
+                abs_start = seg.start + time_offset
+                abs_end = seg.end + time_offset
+                lines.append(f"[{abs_start:.2f} - {abs_end:.2f}] {seg.text.strip()}")
+                if seg.words:
+                    for w in seg.words:
+                        words.append({
+                            "start": float(w.start + time_offset),
+                            "end": float(w.end + time_offset),
+                            "word": w.word.strip(),
+                        })
+
+            ratio = min(1.0, (offset_samples + len(chunk_audio)) / len(audio_array))
+            pct = 45 + int(ratio * 24)
+            if pct > last_pct:
+                last_pct = pct
+                update_job(job_id, progress=pct)
+                log(
+                    f"      Transcribed {min(total_duration, time_offset + window_sec):.0f}s "
+                    f"/ {total_duration:.0f}s ({pct}%)"
+                )
+
         return "\n".join(lines), words
 
     try:
@@ -342,7 +366,7 @@ def generate_ai_hook_intro(
     hook_line: str,
     creator_credit: str,
     output_intro_path: Path,
-    voice: str = "en-US-AndrewMultilingualNeural",
+    voice: str = "en-US-AndrewNeural",
 ) -> Path | None:
     if not INTRO_TEMPLATE_HTML_PATH.exists():
         return None
@@ -359,10 +383,19 @@ def generate_ai_hook_intro(
             spoken_text = " ".join(spoken_text.split()[:14]) + "..."
 
         async def _synth():
-            communicate = edge_tts.Communicate(spoken_text, voice, rate="+8%")
-            await communicate.save(str(tts_mp3))
+            for candidate_voice in (voice, "en-US-AndrewNeural", "en-US-GuyNeural", "en-US-AriaNeural"):
+                try:
+                    communicate = edge_tts.Communicate(spoken_text, candidate_voice)
+                    await communicate.save(str(tts_mp3))
+                    if tts_mp3.exists() and tts_mp3.stat().st_size > 1000:
+                        return
+                except Exception:
+                    continue
 
         asyncio.run(_synth())
+        if not tts_mp3.exists() or tts_mp3.stat().st_size <= 1000:
+            raise RuntimeError("Edge-TTS returned empty audio")
+
         dur = max(2.2, min(4.2, get_audio_duration(tts_mp3) + 0.25))
 
         payload = {
@@ -370,20 +403,17 @@ def generate_ai_hook_intro(
             "duration": dur,
             "credit": creator_credit,
         }
-        html = INTRO_TEMPLATE_HTML_PATH.read_text(encoding="utf-8").replace(
-            "__INTRO_DATA_JSON__", json.dumps(payload, ensure_ascii=False)
+        html = (
+            INTRO_TEMPLATE_HTML_PATH.read_text(encoding="utf-8")
+            .replace("__DURATION__", str(dur))
+            .replace("__INTRO_DATA_JSON__", json.dumps(payload, ensure_ascii=False))
         )
         (work_dir / "index.html").write_text(html, encoding="utf-8")
 
-        hf_cmd = (
-            f'npx --yes hyperframes render '
-            f'--input "{work_dir}" '
-            f'--output "{silent_video}" '
-            f'--fps 30'
-        )
+        hf_cmd = f'npx --yes hyperframes render "{work_dir}" --output "{silent_video}" --fps 30'
         res = subprocess.run(hf_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         if res.returncode != 0 or not silent_video.exists():
-            return None
+            raise RuntimeError(f"HyperFrames intro render failed: {res.stderr[-250:]}")
 
         mux_cmd = [
             FFMPEG_EXE,
@@ -639,15 +669,16 @@ def render_vertical_clip_hyperframes(
 
         # 3. Populate HTML template
         html_template = TEMPLATE_HTML_PATH.read_text(encoding="utf-8")
-        populated_html = html_template.replace(
-            "__CLIP_DATA_JSON__", json.dumps(payload, ensure_ascii=False)
+        populated_html = (
+            html_template
+            .replace("__DURATION__", str(duration))
+            .replace("__CLIP_DATA_JSON__", json.dumps(payload, ensure_ascii=False))
         )
         (render_workspace / "index.html").write_text(populated_html, encoding="utf-8")
 
-        # 4. Run HyperFrames CLI headless render
+        # 4. Run HyperFrames CLI headless render (positional directory path)
         hf_cmd = (
-            f'npx --yes hyperframes render '
-            f'--input "{render_workspace}" '
+            f'npx --yes hyperframes render "{render_workspace}" '
             f'--output "{hf_output_path}" '
             f'--fps 30'
         )
